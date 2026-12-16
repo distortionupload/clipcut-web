@@ -1,0 +1,297 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ClipCut</title>
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>✂️</text></svg>">
+<style>
+  :root {
+    --bg: #f4f5f7; --card: #fff; --text: #1c1e21; --muted: #6b7280; --line: #e3e5e8;
+    --accent: #e5484d; --accent-text: #fff; --ok: #1f9d55; --soft: #f0f1f3;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg: #111214; --card: #1b1c1f; --text: #ececee; --muted: #9a9ca3; --line: #2b2d31;
+            --accent: #f2555a; --soft: #24262a; }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text);
+         font: 15px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+  main { max-width: 860px; margin: 0 auto; padding: 28px 16px 60px; }
+  h1 { font-size: 22px; margin: 0 0 18px; display: flex; align-items: center; gap: 8px; }
+  h1 small { font-size: 13px; font-weight: 400; color: var(--muted); }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 16px; margin-bottom: 16px; }
+  .row { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+  input[type=text], select { font: inherit; color: inherit; background: var(--soft); border: 1px solid var(--line);
+         border-radius: 10px; padding: 10px 12px; min-width: 0; }
+  input[type=text]:focus, select:focus { outline: 2px solid var(--accent); outline-offset: -1px; }
+  #url { flex: 1 1 320px; }
+  button { font: inherit; border: 0; border-radius: 10px; padding: 10px 16px; cursor: pointer;
+           background: var(--soft); color: var(--text); }
+  button.primary { background: var(--accent); color: var(--accent-text); font-weight: 600; }
+  button:disabled { opacity: .55; cursor: default; }
+  .err { color: var(--accent); margin-top: 10px; white-space: pre-wrap; }
+  .info { display: grid; grid-template-columns: 220px 1fr; gap: 16px; }
+  @media (max-width: 600px) { .info { grid-template-columns: 1fr; } }
+  .thumb { width: 100%; aspect-ratio: 16/9; object-fit: cover; border-radius: 10px; background: var(--soft); }
+  .title { font-weight: 600; font-size: 17px; margin: 0 0 4px; word-break: break-word; }
+  .meta { color: var(--muted); font-size: 13px; margin-bottom: 12px; }
+  .seg { display: inline-flex; background: var(--soft); border-radius: 10px; padding: 3px; }
+  .seg button { padding: 7px 14px; background: transparent; }
+  .seg button.on { background: var(--card); box-shadow: 0 1px 3px rgba(0,0,0,.15); font-weight: 600; }
+  .opts { display: grid; gap: 12px; }
+  .lbl { color: var(--muted); font-size: 13px; min-width: 70px; }
+  .time { width: 105px; }
+  .chapters { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 2px; }
+  .chapters button { padding: 5px 10px; font-size: 13px; }
+  .hint { color: var(--muted); font-size: 12.5px; }
+  .job { display: grid; grid-template-columns: 96px 1fr auto; gap: 12px; align-items: center;
+         padding: 10px 0; border-top: 1px solid var(--line); }
+  .job:first-of-type { border-top: 0; }
+  .job img { width: 96px; aspect-ratio: 16/9; object-fit: cover; border-radius: 8px; background: var(--soft); }
+  .job .name { font-weight: 500; word-break: break-word; }
+  .job .st { font-size: 13px; color: var(--muted); }
+  .job .st.bad { color: var(--accent); }
+  .job .st.good { color: var(--ok); }
+  .bar { height: 6px; background: var(--soft); border-radius: 3px; overflow: hidden; margin-top: 6px; }
+  .bar i { display: block; height: 100%; background: var(--accent); width: 0; transition: width .4s; }
+  .bar.indet i { width: 30%; animation: ind 1.2s infinite ease-in-out; }
+  @keyframes ind { 0% { margin-left: -30%; } 100% { margin-left: 100%; } }
+  .actions { display: flex; gap: 6px; }
+  .actions a, .actions button { font-size: 13px; padding: 7px 11px; text-decoration: none; border-radius: 8px; }
+  .actions a { background: var(--accent); color: var(--accent-text); font-weight: 600; }
+  h2 { font-size: 15px; margin: 0 0 6px; display: flex; justify-content: space-between; align-items: baseline; }
+  h2 span { font-weight: 400; font-size: 12.5px; color: var(--muted); }
+  .empty { color: var(--muted); font-size: 14px; padding: 6px 0; }
+  .spin { display: inline-block; width: 14px; height: 14px; border: 2px solid currentColor; border-right-color: transparent;
+          border-radius: 50%; animation: sp .7s linear infinite; vertical-align: -2px; }
+  @keyframes sp { to { transform: rotate(360deg); } }
+  [hidden] { display: none !important; }
+</style>
+</head>
+<body>
+<main>
+  <h1>✂️ ClipCut <small>скачать видео или звук с любого сайта</small></h1>
+
+  <div class="card">
+    <form id="f" class="row" autocomplete="off">
+      <input id="url" type="text" placeholder="Ссылка на видео: YouTube, VK, Rutube, сайт со встроенным плеером…" autofocus>
+      <button id="go" class="primary" type="submit">Найти</button>
+    </form>
+    <div id="err" class="err" hidden></div>
+  </div>
+
+  <div id="infoCard" class="card" hidden>
+    <div class="info">
+      <img id="thumb" class="thumb" alt="" referrerpolicy="no-referrer">
+      <div>
+        <p id="title" class="title"></p>
+        <div id="meta" class="meta"></div>
+        <div class="opts">
+          <div class="row">
+            <div class="seg" id="mode">
+              <button type="button" data-m="video" class="on">🎬 Видео</button>
+              <button type="button" data-m="audio">🎵 Аудио (mp3)</button>
+            </div>
+            <select id="quality"></select>
+          </div>
+          <div class="row">
+            <span class="lbl">Отрезок</span>
+            <input id="start" class="time" type="text" placeholder="начало">
+            <span>—</span>
+            <input id="end" class="time" type="text" placeholder="конец">
+            <button type="button" id="clear" title="Скачать целиком">✕</button>
+          </div>
+          <div class="hint">Пусто — скачать целиком. Время: <b>1:23</b>, <b>1:02:03</b> или <b>90</b> (секунды).</div>
+          <div id="chapters" class="chapters"></div>
+          <div class="row">
+            <button id="dl" class="primary" type="button">⬇️ Скачать</button>
+            <span id="est" class="hint"></span>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div class="card">
+    <h2>Загрузки <span id="keep"></span></h2>
+    <div id="jobs"><div class="empty">Пока пусто</div></div>
+  </div>
+</main>
+
+<script>
+const $ = (id) => document.getElementById(id);
+let info = null, mode = "video";
+const mine = new Set(JSON.parse(sessionStorage.getItem("mine") || "[]"));   // задачи из этой вкладки — скачать сами
+const fetched = new Set(JSON.parse(sessionStorage.getItem("fetched") || "[]"));
+
+function esc(s) { return String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c])); }
+function fmtTime(s) {
+  if (s == null) return "?";
+  s = Math.round(s); const h = Math.floor(s / 3600), m = Math.floor(s % 3600 / 60), x = s % 60;
+  return h ? `${h}:${String(m).padStart(2,"0")}:${String(x).padStart(2,"0")}` : `${m}:${String(x).padStart(2,"0")}`;
+}
+function fmtSize(b) {
+  if (!b) return "";
+  const mb = b / 1048576;
+  return mb >= 1024 ? (mb / 1024).toFixed(1) + " ГБ" : (mb >= 10 ? mb.toFixed(0) : mb.toFixed(1)) + " МБ";
+}
+function parseTime(s) {
+  s = String(s || "").trim().replace(",", ".");
+  if (!s) return null;
+  if (s.includes(":")) { let t = 0; for (const p of s.split(":")) { const n = parseFloat(p || 0); if (isNaN(n)) return NaN; t = t * 60 + n; } return t; }
+  const n = Number(s); return isNaN(n) ? NaN : n;
+}
+async function api(path, opts = {}) {
+  const r = await fetch(path, { headers: { "Content-Type": "application/json" }, ...opts });
+  const data = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(data.error || `Ошибка ${r.status}`);
+  return data;
+}
+function showErr(msg) { $("err").textContent = msg || ""; $("err").hidden = !msg; }
+
+$("f").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const url = $("url").value.trim();
+  if (!url) return;
+  showErr(""); $("infoCard").hidden = true;
+  $("go").disabled = true; $("go").innerHTML = '<span class="spin"></span> Ищу…';
+  try {
+    info = await api("/api/info", { method: "POST", body: JSON.stringify({ url }) });
+    renderInfo();
+  } catch (err) { showErr(err.message); }
+  finally { $("go").disabled = false; $("go").textContent = "Найти"; }
+});
+$("url").addEventListener("paste", () => setTimeout(() => { if (/^https?:\/\//i.test($("url").value.trim())) $("f").requestSubmit(); }, 0));
+
+function renderInfo() {
+  $("infoCard").hidden = false;
+  $("thumb").src = info.thumbnail || ""; $("thumb").hidden = !info.thumbnail;
+  $("title").textContent = info.title;
+  $("meta").textContent = [info.uploader, info.duration ? fmtTime(info.duration) : (info.is_live ? "прямой эфир" : ""), info.site]
+    .filter(Boolean).join(" · ");
+  $("start").value = info.link_start ? fmtTime(info.link_start) : ""; $("end").value = "";
+  const ch = $("chapters"); ch.innerHTML = "";
+  for (const c of info.chapters || []) {
+    const b = document.createElement("button"); b.type = "button";
+    b.textContent = `${fmtTime(c.start)} ${c.title}`;
+    b.onclick = () => { $("start").value = fmtTime(c.start); $("end").value = fmtTime(c.end); updateEst(); };
+    ch.appendChild(b);
+  }
+  if (!info.has_video) setMode("audio"); else setMode(mode);
+}
+
+function setMode(m) {
+  mode = m;
+  for (const b of $("mode").querySelectorAll("button")) b.classList.toggle("on", b.dataset.m === m);
+  const q = $("quality"); q.innerHTML = "";
+  q.hidden = m === "audio" || !(info && info.heights && info.heights.length);
+  if (!q.hidden) {
+    q.add(new Option("Лучшее качество", ""));
+    for (const h of [...info.heights].reverse()) {
+      const sz = info.sizes[String(h)];
+      q.add(new Option(`${h}p${sz ? " · ~" + fmtSize(sz) : ""}`, h));
+    }
+    const pref = localStorage.getItem("height");
+    if (pref && info.heights.includes(+pref)) q.value = pref;
+  }
+  updateEst();
+}
+$("mode").addEventListener("click", (e) => { const b = e.target.closest("button"); if (b) setMode(b.dataset.m); });
+$("quality").addEventListener("change", () => { localStorage.setItem("height", $("quality").value); updateEst(); });
+$("start").addEventListener("input", updateEst); $("end").addEventListener("input", updateEst);
+$("clear").onclick = () => { $("start").value = ""; $("end").value = ""; updateEst(); };
+
+function updateEst() {
+  if (!info || !info.duration) { $("est").textContent = ""; return; }
+  const s = parseTime($("start").value), e = parseTime($("end").value);
+  if (Number.isNaN(s) || Number.isNaN(e)) { $("est").textContent = "Не понял время"; return; }
+  const len = Math.max(0, (e ?? info.duration) - (s ?? 0));
+  const frac = Math.min(1, len / info.duration);
+  let full;
+  if (mode === "audio") full = info.audio_size;
+  else { const h = $("quality").value || (info.heights.length ? Math.max(...info.heights) : null); full = h ? info.sizes[String(h)] : null; }
+  const parts = [];
+  if (s != null || e != null) parts.push(`отрезок ${fmtTime(len)}`);
+  if (full) parts.push(`примерно ${fmtSize(full * frac)}`);
+  $("est").textContent = parts.join(", ");
+}
+
+$("dl").onclick = async () => {
+  if (!info) return;
+  const s = parseTime($("start").value), e = parseTime($("end").value);
+  if (Number.isNaN(s) || Number.isNaN(e)) return showErr("Не понял время отрезка. Пример: 1:23");
+  showErr("");
+  try {
+    const job = await api("/api/jobs", { method: "POST", body: JSON.stringify({
+      url: info.url, title: info.title, thumbnail: info.thumbnail, duration: info.duration, mode,
+      height: mode === "video" ? $("quality").value : "", start: s, end: e }) });
+    mine.add(job.id); sessionStorage.setItem("mine", JSON.stringify([...mine]));
+    refresh();
+  } catch (err) { showErr(err.message); }
+};
+
+const phaseText = { start: "Подготовка…", download: "Скачиваю", processing: "Обрабатываю (ffmpeg)…" };
+function statusLine(j) {
+  if (j.status === "queued") return ["В очереди…", ""];
+  if (j.status === "running") {
+    let t = (j.start != null && j.phase !== "download") ? "Вырезаю отрезок…" : (phaseText[j.phase] || "Работаю…");
+    if (j.phase === "download") {
+      if (j.percent != null) t += ` ${j.percent.toFixed(0)}%`;
+      if (j.speed) t += ` · ${fmtSize(j.speed)}/с`;
+      if (j.eta) t += ` · осталось ${fmtTime(j.eta)}`;
+    }
+    return [t, ""];
+  }
+  if (j.status === "done") return [`Готово · ${fmtSize(j.size)}`, "good"];
+  if (j.status === "cancelled") return ["Отменено", "bad"];
+  return [j.error || "Ошибка", "bad"];
+}
+
+function renderJobs(list) {
+  const box = $("jobs");
+  if (!list.length) { box.innerHTML = '<div class="empty">Пока пусто</div>'; return; }
+  box.innerHTML = list.map(j => {
+    const [st, cls] = statusLine(j);
+    const desc = [j.mode === "audio" ? "mp3" : (j.height ? j.height + "p" : "видео"),
+                  j.start != null ? `${fmtTime(j.start)}–${fmtTime(j.end)}` : ""].filter(Boolean).join(" · ");
+    const running = j.status === "running", active = running || j.status === "queued";
+    const bar = running ? `<div class="bar ${j.percent == null || j.phase !== "download" ? "indet" : ""}"><i style="width:${j.percent ?? 30}%"></i></div>` : "";
+    const acts = j.status === "done"
+      ? `<a href="/api/jobs/${j.id}/file" download>Сохранить</a><button data-del="${j.id}" title="Удалить с сервера">🗑</button>`
+      : active ? `<button data-cancel="${j.id}">Отмена</button>` : `<button data-del="${j.id}" title="Убрать">✕</button>`;
+    return `<div class="job"><img src="${esc(j.thumbnail || "")}" alt="" referrerpolicy="no-referrer" onerror="this.style.visibility='hidden'">
+      <div><div class="name">${esc(j.title)}</div><div class="st">${esc(desc)}</div><div class="st ${cls}">${esc(st)}</div>${bar}</div>
+      <div class="actions">${acts}</div></div>`;
+  }).join("");
+}
+$("jobs").addEventListener("click", async (e) => {
+  const c = e.target.closest("[data-cancel]"), d = e.target.closest("[data-del]");
+  if (c) await api(`/api/jobs/${c.dataset.cancel}/cancel`, { method: "POST" }).catch(() => {});
+  if (d) await api(`/api/jobs/${d.dataset.del}`, { method: "DELETE" }).catch(() => {});
+  if (c || d) refresh();
+});
+
+let timer = null;
+async function refresh() {
+  clearTimeout(timer);
+  let active = false;
+  try {
+    const data = await api("/api/jobs");
+    $("keep").textContent = `файлы хранятся ${data.keep_hours} ч`;
+    renderJobs(data.jobs);
+    for (const j of data.jobs) {
+      if (j.status === "queued" || j.status === "running") active = true;
+      if (j.status === "done" && mine.has(j.id) && !fetched.has(j.id)) {   // готово — сразу отдаём файл
+        fetched.add(j.id); sessionStorage.setItem("fetched", JSON.stringify([...fetched]));
+        const a = document.createElement("a"); a.href = `/api/jobs/${j.id}/file`; a.download = "";
+        document.body.appendChild(a); a.click(); a.remove();
+      }
+    }
+  } catch (_) { active = true; }
+  timer = setTimeout(refresh, active ? 1000 : 5000);
+}
+refresh();
+</script>
+</body>
+</html>

@@ -1,0 +1,4 @@
+aiohttp>=3.10,<4
+yt-dlp[default]
+# JavaScript-движок, который нужен yt-dlp для YouTube
+deno
