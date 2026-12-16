@@ -165,7 +165,9 @@ def download(url: str, out_dir: str, mode: str, height: int | None,
     opts["postprocessor_hooks"] = [pp_hook]
 
     if mode == "audio":
-        opts["format"] = "ba[ext=m4a]/ba/b"
+        # Нет отдельной аудиодорожки (Rutube, VK…) — берём самое лёгкое видео со звуком:
+        # точная обрезка перекодирует видео, и из 1080p вырезать звук было бы долго.
+        opts["format"] = "ba[ext=m4a]/ba/wa*[vcodec!=none][height>=240]/w"
         opts["postprocessors"] = [{"key": "FFmpegExtractAudio", "preferredcodec": "mp3",
                                    "preferredquality": str(AUDIO_BITRATE)}]
     else:
