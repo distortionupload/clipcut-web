@@ -22,10 +22,11 @@
   h1 small { font-size: 13px; font-weight: 400; color: var(--muted); }
   .card { background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 16px; margin-bottom: 16px; }
   .row { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
-  input[type=text], select { font: inherit; color: inherit; background: var(--soft); border: 1px solid var(--line);
+  input[type=text], select, textarea { font: inherit; color: inherit; background: var(--soft); border: 1px solid var(--line);
          border-radius: 10px; padding: 10px 12px; min-width: 0; }
-  input[type=text]:focus, select:focus { outline: 2px solid var(--accent); outline-offset: -1px; }
-  #url { flex: 1 1 320px; }
+  input[type=text]:focus, select:focus, textarea:focus { outline: 2px solid var(--accent); outline-offset: -1px; }
+  #url { flex: 1 1 320px; resize: none; overflow: hidden; max-height: 260px; line-height: 1.45; }
+  #f { align-items: flex-start; }
   button { font: inherit; border: 0; border-radius: 10px; padding: 10px 16px; cursor: pointer;
            background: var(--soft); color: var(--text); }
   button.primary { background: var(--accent); color: var(--accent-text); font-weight: 600; }
@@ -75,10 +76,29 @@
 
   <div class="card">
     <form id="f" class="row" autocomplete="off">
-      <input id="url" type="text" placeholder="Ссылка на видео: YouTube, VK, Rutube, сайт со встроенным плеером…" autofocus>
+      <textarea id="url" rows="1" placeholder="Ссылка на видео: YouTube, VK, Rutube, сайт со встроенным плеером… Можно сразу несколько" autofocus></textarea>
       <button id="go" class="primary" type="submit">Найти</button>
     </form>
     <div id="err" class="err" hidden></div>
+  </div>
+
+  <div id="batchCard" class="card" hidden>
+    <h2><b>Ссылок: <b id="bCount"></b></b><span id="bState"></span></h2>
+    <div class="row" style="margin: 10px 0 4px">
+      <div class="seg" id="bMode">
+        <button type="button" data-m="video" class="on">🎬 Видео</button>
+        <button type="button" data-m="audio">🎵 Аудио (mp3)</button>
+      </div>
+      <select id="bQuality">
+        <option value="">Лучшее качество</option>
+        <option value="2160">до 2160p</option><option value="1440">до 1440p</option>
+        <option value="1080">до 1080p</option><option value="720">до 720p</option>
+        <option value="480">до 480p</option><option value="360">до 360p</option>
+      </select>
+      <button id="bAll" class="primary" type="button" disabled>⬇️ Скачать все</button>
+    </div>
+    <div class="hint">Все ссылки скачаются целиком. Чтобы выбрать отрезок или главу, нажмите ⚙️ у нужного видео.</div>
+    <div id="bList"></div>
   </div>
 
   <div id="infoCard" class="card" hidden>
@@ -150,11 +170,29 @@ async function api(path, opts = {}) {
 }
 function showErr(msg) { $("err").textContent = msg || ""; $("err").hidden = !msg; }
 
+const MAX_LINKS = 30;
+function findUrls(text) {
+  const out = [];
+  for (const m of String(text || "").matchAll(/https?:\/\/[^\s<>"']+/gi)) {
+    const u = m[0].replace(/[).,;!?»]+$/, "");
+    if (!out.includes(u)) out.push(u);
+  }
+  return out;
+}
+function growUrl() { const t = $("url"); t.style.height = "auto"; t.style.height = t.scrollHeight + 2 + "px"; }
+
 $("f").addEventListener("submit", async (e) => {
   e.preventDefault();
-  const url = $("url").value.trim();
-  if (!url) return;
-  showErr(""); $("infoCard").hidden = true;
+  const text = $("url").value.trim();
+  if (!text) return;
+  const urls = findUrls(text);
+  growUrl(); showErr(""); $("infoCard").hidden = true;
+  if (urls.length > 1) {
+    if (urls.length > MAX_LINKS) showErr(`Ссылок ${urls.length} — беру первые ${MAX_LINKS}.`);
+    return startBatch(urls.slice(0, MAX_LINKS));
+  }
+  stopBatch();
+  const url = urls[0] || text;
   $("go").disabled = true; $("go").innerHTML = '<span class="spin"></span> Ищу…';
   try {
     info = await api("/api/info", { method: "POST", body: JSON.stringify({ url }) });
@@ -162,7 +200,104 @@ $("f").addEventListener("submit", async (e) => {
   } catch (err) { showErr(err.message); }
   finally { $("go").disabled = false; $("go").textContent = "Найти"; }
 });
-$("url").addEventListener("paste", () => setTimeout(() => { if (/^https?:\/\//i.test($("url").value.trim())) $("f").requestSubmit(); }, 0));
+$("url").addEventListener("input", growUrl);
+$("url").addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); $("f").requestSubmit(); } });
+$("url").addEventListener("paste", () => setTimeout(() => { growUrl(); if (/^https?:\/\//i.test($("url").value.trim())) $("f").requestSubmit(); }, 0));
+
+// ------------------------------------------------ несколько ссылок сразу
+let batch = [], batchSeq = 0, bMode = "video";
+
+function stopBatch() { batchSeq++; batch = []; $("batchCard").hidden = true; }
+
+async function startBatch(urls) {
+  const seq = ++batchSeq;
+  info = null;
+  batch = urls.map(url => ({ url, state: "wait" }));
+  $("batchCard").hidden = false;
+  renderBatch();
+  let next = 0;
+  const worker = async () => {
+    while (seq === batchSeq && next < batch.length) {
+      const it = batch[next++];
+      it.state = "load"; renderBatch();
+      try { it.info = await api("/api/info", { method: "POST", body: JSON.stringify({ url: it.url }) }); it.state = "ok"; }
+      catch (err) { it.state = "err"; it.error = err.message; }
+      if (seq === batchSeq) renderBatch();
+    }
+  };
+  await Promise.all([worker(), worker()]);   // по две ссылки параллельно
+}
+
+function capHeight(inf, cap) {
+  const hs = (inf.heights || []);
+  if (!cap || !hs.length) return "";
+  const ok = hs.filter(h => h <= cap);
+  return ok.length ? Math.max(...ok) : Math.min(...hs);
+}
+
+async function queueItem(it) {
+  const inf = it.info;
+  const m = inf.has_video ? bMode : "audio";
+  const job = await api("/api/jobs", { method: "POST", body: JSON.stringify({
+    url: inf.url, title: inf.title, thumbnail: inf.thumbnail, duration: inf.duration, mode: m,
+    height: m === "video" ? capHeight(inf, +$("bQuality").value) : "", start: null, end: null }) });
+  it.job = job.id;
+  mine.add(job.id); sessionStorage.setItem("mine", JSON.stringify([...mine]));
+}
+
+function renderBatch() {
+  const n = batch.length, loading = batch.filter(i => i.state === "wait" || i.state === "load").length;
+  $("bCount").textContent = n;
+  $("bState").textContent = loading ? `получаю информацию… ${n - loading}/${n}` : "";
+  const ready = batch.filter(i => i.state === "ok" && !i.job).length;
+  $("bAll").disabled = !ready;
+  $("bAll").textContent = ready ? `⬇️ Скачать все (${ready})` : "⬇️ Скачать все";
+  $("bQuality").hidden = bMode === "audio";
+  $("bList").innerHTML = batch.map((it, k) => {
+    const inf = it.info;
+    let st = "", cls = "";
+    if (it.state === "wait") st = "В очереди на проверку…";
+    else if (it.state === "load") st = "Ищу…";
+    else if (it.state === "err") { st = it.error; cls = "bad"; }
+    else if (it.job) { st = "Добавлено в загрузки"; cls = "good"; }
+    else st = [inf.uploader, inf.duration ? fmtTime(inf.duration) : (inf.is_live ? "прямой эфир" : ""), inf.site].filter(Boolean).join(" · ");
+    const acts = it.state === "ok"
+      ? `<button data-open="${k}" title="Качество, отрезок, главы">⚙️</button>` + (it.job ? "" : `<button data-get="${k}" title="Скачать целиком">⬇️</button>`)
+      : "";
+    const spin = it.state === "load" ? '<span class="spin"></span> ' : "";
+    return `<div class="job"><img src="${esc(inf && inf.thumbnail || "")}" alt="" referrerpolicy="no-referrer" onerror="this.style.visibility='hidden'">
+      <div><div class="name">${esc(inf ? inf.title : it.url)}</div><div class="st ${cls}">${spin}${esc(st)}</div></div>
+      <div class="actions">${acts}</div></div>`;
+  }).join("");
+}
+
+$("bMode").addEventListener("click", (e) => {
+  const b = e.target.closest("button"); if (!b) return;
+  bMode = b.dataset.m;
+  for (const x of $("bMode").querySelectorAll("button")) x.classList.toggle("on", x === b);
+  renderBatch();
+});
+$("bAll").onclick = async () => {
+  $("bAll").disabled = true; showErr("");
+  for (const it of batch) {
+    if (it.state !== "ok" || it.job) continue;
+    try { await queueItem(it); } catch (err) { showErr(err.message); }
+    renderBatch();
+  }
+  refresh();
+};
+$("bList").addEventListener("click", async (e) => {
+  const o = e.target.closest("[data-open]"), g = e.target.closest("[data-get]");
+  if (o) {
+    info = batch[+o.dataset.open].info; renderInfo();
+    $("infoCard").scrollIntoView({ behavior: "smooth", block: "start" });
+  }
+  if (g) {
+    const it = batch[+g.dataset.get];
+    try { await queueItem(it); } catch (err) { showErr(err.message); }
+    renderBatch(); refresh();
+  }
+});
 
 function renderInfo() {
   $("infoCard").hidden = false;
@@ -227,6 +362,8 @@ $("dl").onclick = async () => {
       url: info.url, title: info.title, thumbnail: info.thumbnail, duration: info.duration, mode,
       height: mode === "video" ? $("quality").value : "", start: s, end: e }) });
     mine.add(job.id); sessionStorage.setItem("mine", JSON.stringify([...mine]));
+    const bi = batch.find(b => b.info === info);
+    if (bi) { bi.job = job.id; renderBatch(); }
     refresh();
   } catch (err) { showErr(err.message); }
 };
