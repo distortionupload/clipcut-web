@@ -45,6 +45,8 @@
   .time { width: 105px; }
   .chapters { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 2px; }
   .chapters button { padding: 5px 10px; font-size: 13px; }
+  .check { display: flex; gap: 8px; align-items: center; cursor: pointer; }
+  .check input { width: 17px; height: 17px; accent-color: var(--accent); margin: 0; }
   .hint { color: var(--muted); font-size: 12.5px; }
   .job { display: grid; grid-template-columns: 96px 1fr auto; gap: 12px; align-items: center;
          padding: 10px 0; border-top: 1px solid var(--line); }
@@ -97,6 +99,7 @@
       </select>
       <button id="bAll" class="primary" type="button" disabled>⬇️ Скачать все</button>
     </div>
+    <div class="row" style="margin: 10px 0"><label class="check"><input type="checkbox" class="noads"> Вырезать рекламу (YouTube)</label></div>
     <div class="hint">Все ссылки скачаются целиком. Чтобы выбрать отрезок или главу, нажмите ⚙️ у нужного видео.</div>
     <div id="bList"></div>
   </div>
@@ -124,6 +127,10 @@
           </div>
           <div class="hint">Пусто — скачать целиком. Время: <b>1:23</b>, <b>1:02:03</b> или <b>90</b> (секунды).</div>
           <div id="chapters" class="chapters"></div>
+          <div id="adsRow">
+            <label class="check"><input type="checkbox" class="noads"> Вырезать рекламу (YouTube)</label>
+            <div id="adsInfo" class="hint" style="margin-top: 4px"></div>
+          </div>
           <div class="row">
             <button id="dl" class="primary" type="button">⬇️ Скачать</button>
             <span id="est" class="hint"></span>
@@ -167,6 +174,20 @@ async function api(path, opts = {}) {
   const data = await r.json().catch(() => ({}));
   if (!r.ok) throw new Error(data.error || `Ошибка ${r.status}`);
   return data;
+}
+// «Вырезать рекламу»: одна настройка на страницу, браузер её запоминает
+let noAds = localStorage.getItem("noAds") === "1";
+for (const c of document.querySelectorAll(".noads")) {
+  c.checked = noAds;
+  c.onchange = () => {
+    noAds = c.checked; localStorage.setItem("noAds", noAds ? "1" : "0");
+    for (const x of document.querySelectorAll(".noads")) x.checked = noAds;
+  };
+}
+function adsText(ads) {
+  if (!ads) return "По разметке SponsorBlock, если она есть для ролика.";
+  if (!ads.length) return "В этом ролике реклама не отмечена в SponsorBlock.";
+  return "Отмечено в SponsorBlock: " + ads.map(([a, b]) => `${fmtTime(a)}–${fmtTime(b)}`).join(", ");
 }
 function showErr(msg) { $("err").textContent = msg || ""; $("err").hidden = !msg; }
 
@@ -240,7 +261,8 @@ async function queueItem(it) {
   const m = inf.has_video ? bMode : "audio";
   const job = await api("/api/jobs", { method: "POST", body: JSON.stringify({
     url: inf.url, title: inf.title, thumbnail: inf.thumbnail, duration: inf.duration, mode: m,
-    height: m === "video" ? capHeight(inf, +$("bQuality").value) : "", start: null, end: null }) });
+    height: m === "video" ? capHeight(inf, +$("bQuality").value) : "", start: null, end: null,
+    no_ads: noAds && !!inf.is_youtube }) });
   it.job = job.id;
   mine.add(job.id); sessionStorage.setItem("mine", JSON.stringify([...mine]));
 }
@@ -313,6 +335,7 @@ function renderInfo() {
     b.onclick = () => { $("start").value = fmtTime(c.start); $("end").value = fmtTime(c.end); updateEst(); };
     ch.appendChild(b);
   }
+  $("adsRow").hidden = !info.is_youtube; $("adsInfo").textContent = adsText(info.ads);
   if (!info.has_video) setMode("audio"); else setMode(mode);
 }
 
@@ -360,7 +383,8 @@ $("dl").onclick = async () => {
   try {
     const job = await api("/api/jobs", { method: "POST", body: JSON.stringify({
       url: info.url, title: info.title, thumbnail: info.thumbnail, duration: info.duration, mode,
-      height: mode === "video" ? $("quality").value : "", start: s, end: e }) });
+      height: mode === "video" ? $("quality").value : "", start: s, end: e,
+      no_ads: noAds && !!info.is_youtube }) });
     mine.add(job.id); sessionStorage.setItem("mine", JSON.stringify([...mine]));
     const bi = batch.find(b => b.info === info);
     if (bi) { bi.job = job.id; renderBatch(); }
@@ -368,11 +392,11 @@ $("dl").onclick = async () => {
   } catch (err) { showErr(err.message); }
 };
 
-const phaseText = { start: "Подготовка…", download: "Скачиваю", processing: "Обрабатываю (ffmpeg)…" };
+const phaseText = { start: "Подготовка…", download: "Скачиваю", processing: "Обрабатываю (ffmpeg)…", ads: "Вырезаю рекламу…" };
 function statusLine(j) {
   if (j.status === "queued") return ["В очереди…", ""];
   if (j.status === "running") {
-    let t = (j.start != null && j.phase !== "download") ? "Вырезаю отрезок…" : (phaseText[j.phase] || "Работаю…");
+    let t = (j.start != null && j.phase !== "download" && j.phase !== "ads") ? "Вырезаю отрезок…" : (phaseText[j.phase] || "Работаю…");
     if (j.phase === "download") {
       if (j.percent != null) t += ` ${j.percent.toFixed(0)}%`;
       if (j.speed) t += ` · ${fmtSize(j.speed)}/с`;
@@ -380,7 +404,7 @@ function statusLine(j) {
     }
     return [t, ""];
   }
-  if (j.status === "done") return [`Готово · ${fmtSize(j.size)}`, "good"];
+  if (j.status === "done") return [`Готово · ${fmtSize(j.size)}${j.note ? " · " + j.note : ""}`, "good"];
   if (j.status === "cancelled") return ["Отменено", "bad"];
   return [j.error || "Ошибка", "bad"];
 }

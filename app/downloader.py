@@ -10,6 +10,7 @@ import time
 import yt_dlp
 from yt_dlp.utils import download_range_func
 
+import sponsor
 from utils import safe_name
 
 log = logging.getLogger("clipcut.dl")
@@ -99,6 +100,7 @@ def _summarize(info: dict, url: str) -> dict:
         "duration": float(dur) if dur else None,
         "thumbnail": thumb,
         "site": info.get("extractor_key") or info.get("extractor") or "",
+        "is_youtube": extractor.lower().startswith("youtube"),
         "is_live": bool(info.get("is_live")),
         "chapters": chapters,
         "heights": heights,
@@ -126,6 +128,7 @@ def get_info(url: str, ttl: float = 900) -> dict:
             if not info.get("formats") and info.get("url"):
                 info = ydl.extract_info(info["url"], download=False)
     summary = _summarize(info, url)
+    summary["ads"] = sponsor.segments(summary)  # None — SponsorBlock не ответил
     with _cache_lock:
         if len(_cache) > 200:
             _cache.clear()

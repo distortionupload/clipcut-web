@@ -19,6 +19,7 @@ from urllib.parse import quote
 from aiohttp import web
 
 import downloader as dl
+import sponsor
 from utils import find_url, fmt_time, parse_time, safe_name, short_error, url_start
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
@@ -48,6 +49,8 @@ class Job:
     end: float | None
     name: str
     thumbnail: str | None = None
+    no_ads: bool = False            # вырезать рекламу по SponsorBlock
+    note: str = ""                  # что получилось с рекламой
     status: str = "queued"          # queued | running | done | error | cancelled
     error: str = ""
     file: str = ""
@@ -70,6 +73,7 @@ class Job:
             "id": self.id, "url": self.url, "title": self.title, "mode": self.mode,
             "height": self.height, "start": self.start, "end": self.end, "name": self.name,
             "thumbnail": self.thumbnail, "status": self.status, "error": self.error,
+            "note": self.note,
             "filename": os.path.basename(self.file) if self.file else "", "size": self.size,
             "created": self.created, "finished": self.finished,
             "phase": p.get("phase"), "percent": pct, "speed": p.get("speed"), "eta": p.get("eta"),
@@ -97,6 +101,7 @@ def load_saved_jobs() -> None:
                 raise ValueError
             j = Job(id=jid, url=m["url"], title=m["title"], mode=m["mode"], height=m.get("height"),
                     start=m.get("start"), end=m.get("end"), name=m["name"], thumbnail=m.get("thumbnail"),
+                    note=m.get("note", ""),
                     status="done", file=m["file"], size=m.get("size", 0),
                     created=m.get("created", time.time()), finished=m.get("finished", time.time()))
             JOBS[jid] = j
@@ -105,6 +110,28 @@ def load_saved_jobs() -> None:
 
 
 # ---------------------------------------------------------------- jobs
+
+def remove_ads(job: Job, path: str, section: tuple | None) -> str:
+    """Вырезает рекламу из готового файла. Возвращает пояснение; при сбое файл остаётся целым."""
+    try:
+        info = dl.get_info(job.url)
+        if not info.get("is_youtube"):
+            return ""
+        segs = sponsor.segments(info)
+        if segs is None:
+            return "SponsorBlock не ответил, реклама не вырезана"
+        ads = sponsor.within(segs, section)
+        if not ads:
+            return "реклама в SponsorBlock не отмечена"
+        job.progress.update(phase="ads")
+        cut = sponsor.cut(path, ads, section)
+    except Exception:  # noqa: BLE001
+        log.exception("sponsor cut failed: job %s", job.id)
+        return "не удалось вырезать рекламу"
+    if cut < 1:
+        return "весь отрезок отмечен как реклама, оставлен как есть"
+    return f"вырезана реклама: {fmt_time(cut)}"
+
 
 async def run_job(job: Job) -> None:
     async with SEM:
@@ -116,6 +143,10 @@ async def run_job(job: Job) -> None:
         try:
             path = await asyncio.to_thread(dl.download, job.url, job.dir, job.mode, job.height,
                                            section, job.name, job.progress, job.cancel)
+            if job.no_ads:
+                job.note = await asyncio.to_thread(remove_ads, job, path, section)
+                if job.cancel.is_set():
+                    raise dl.Cancelled()
             job.file, job.size = path, os.path.getsize(path)
             job.status = "done"
             job.save()
@@ -235,7 +266,8 @@ async def api_create(request: web.Request) -> web.Response:
     if mode == "video" and height:
         name += f" {height}p"
     job = Job(id=uuid.uuid4().hex[:12], url=url, title=title, mode=mode, height=height,
-              start=start, end=end, name=safe_name(name), thumbnail=b.get("thumbnail"))
+              start=start, end=end, name=safe_name(name), thumbnail=b.get("thumbnail"),
+              no_ads=b.get("no_ads") is True)
     JOBS[job.id] = job
     asyncio.create_task(run_job(job))
     return web.json_response(job.public())
