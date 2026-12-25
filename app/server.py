@@ -51,7 +51,7 @@ class Job:
     name: str
     thumbnail: str | None = None
     no_ads: bool = False            # вырезать рекламу по SponsorBlock
-    translated: bool = False        # русская озвучка поверх оригинала
+    translated: str = ""            # русская озвучка поверх оригинала: usual | live (живые голоса)
     note: str = ""                  # что получилось с переводом и рекламой
     status: str = "queued"          # queued | running | done | error | cancelled
     error: str = ""
@@ -135,22 +135,25 @@ def remove_ads(job: Job, path: str, section: tuple | None) -> str:
     return f"вырезана реклама: {fmt_time(cut)}"
 
 
-def get_voice(job: Job) -> str:
-    return translate.voice(dl.get_info(job.url), os.path.join(job.dir, ".tmp", "ru"), job.cancel, dl.COOKIES)
+def get_voice(job: Job) -> tuple[str, bool]:
+    info = dl.get_info(job.url)
+    return translate.voice(info, os.path.join(job.dir, ".tmp", "ru"), job.cancel, dl.COOKIES,
+                           job.translated == "live" and info["can_live"])
 
 
 async def add_voice(job: Job, voice: asyncio.Task, path: str, section: tuple | None) -> str:
     """Дожидается озвучки и накладывает её. Возвращает пояснение; при сбое файл остаётся с оригиналом."""
     job.progress.update(phase="translate")
     try:
-        voice_path = await voice
+        voice_path, live = await voice
         job.progress.update(phase="mix")
         await asyncio.to_thread(translate.mix, path, voice_path, section)
     except Exception as e:  # noqa: BLE001
         if not job.cancel.is_set():
             log.exception("translate failed: job %s", job.id)
         return "без перевода" + ("" if "ffmpeg" in str(e) else f" ({short_error(e)})")
-    return "русская озвучка: Яндекс"
+    kind = "живые голоса" if live else "обычные голоса (живые для ролика недоступны)" if job.translated == "live" else ""
+    return "русская озвучка: Яндекс" + (f", {kind}" if kind else "")
 
 
 async def run_job(job: Job) -> None:
@@ -293,7 +296,7 @@ async def api_create(request: web.Request) -> web.Response:
         name += f" {height}p"
     job = Job(id=uuid.uuid4().hex[:12], url=url, title=title, mode=mode, height=height,
               start=start, end=end, name=safe_name(name), thumbnail=b.get("thumbnail"),
-              no_ads=b.get("no_ads") is True, translated=b.get("translate") is True)
+              no_ads=b.get("no_ads") is True, translated={"live": "live", "usual": "usual", True: "usual"}.get(b.get("translate"), ""))
     JOBS[job.id] = job
     asyncio.create_task(run_job(job))
     return web.json_response(job.public())

@@ -100,7 +100,7 @@
       <button id="bAll" class="primary" type="button" disabled>⬇️ Скачать все</button>
     </div>
     <div class="row" style="margin: 10px 0"><label class="check"><input type="checkbox" class="noads"> Вырезать рекламу (YouTube)</label>
-      <label class="check"><input type="checkbox" id="trAll"> Перевести на русский</label></div>
+      <label class="check"><input type="checkbox" id="trAll"> Перевести на русский</label> <select id="voiceAll" title="Голоса перевода" hidden><option value="usual">Обычные голоса</option><option value="live">Живые голоса</option></select></div>
     <div class="hint">Все ссылки скачаются целиком. Чтобы выбрать отрезок или главу, нажмите ⚙️ у нужного видео.</div>
     <div id="bList"></div>
   </div>
@@ -134,6 +134,7 @@
           </div>
           <div id="trRow">
             <label class="check"><input type="checkbox" id="trOne"> Перевести на русский</label>
+            <select id="voiceOne" title="Голоса перевода" hidden><option value="usual">Обычные голоса</option><option value="live">Живые голоса</option></select>
             <div class="hint" style="margin-top: 4px">Закадровая озвучка от Яндекса поверх приглушённого оригинала. Подготовка может занять несколько минут.</div>
           </div>
           <div class="row">
@@ -267,7 +268,7 @@ async function queueItem(it) {
   const job = await api("/api/jobs", { method: "POST", body: JSON.stringify({
     url: inf.url, title: inf.title, thumbnail: inf.thumbnail, duration: inf.duration, mode: m,
     height: m === "video" ? capHeight(inf, +$("bQuality").value) : "", start: null, end: null,
-    no_ads: noAds && !!inf.is_youtube, translate: $("trAll").checked && !!inf.can_translate }) });
+    no_ads: noAds && !!inf.is_youtube, translate: $("trAll").checked && inf.can_translate ? (inf.can_live ? $("voiceAll").value : "usual") : "" }) });
   it.job = job.id;
   mine.add(job.id); sessionStorage.setItem("mine", JSON.stringify([...mine]));
 }
@@ -279,6 +280,7 @@ function renderBatch() {
   const ready = batch.filter(i => i.state === "ok" && !i.job).length;
   $("bAll").disabled = !ready;
   $("bAll").textContent = ready ? `⬇️ Скачать все (${ready})` : "⬇️ Скачать все";
+  $("voiceAll").hidden = !batch.some(i => i.info && i.info.can_live);
   $("bQuality").hidden = bMode === "audio";
   $("bList").innerHTML = batch.map((it, k) => {
     const inf = it.info;
@@ -341,6 +343,7 @@ function renderInfo() {
     ch.appendChild(b);
   }
   $("trRow").hidden = !info.can_translate; $("trOne").checked = false;
+  $("voiceOne").hidden = !info.can_live; $("voiceOne").value = "usual";
   $("adsRow").hidden = !info.is_youtube; $("adsInfo").textContent = adsText(info.ads);
   if (!info.has_video) setMode("audio"); else setMode(mode);
 }
@@ -390,7 +393,7 @@ $("dl").onclick = async () => {
     const job = await api("/api/jobs", { method: "POST", body: JSON.stringify({
       url: info.url, title: info.title, thumbnail: info.thumbnail, duration: info.duration, mode,
       height: mode === "video" ? $("quality").value : "", start: s, end: e,
-      no_ads: noAds && !!info.is_youtube, translate: $("trOne").checked && !!info.can_translate }) });
+      no_ads: noAds && !!info.is_youtube, translate: $("trOne").checked && info.can_translate ? (info.can_live ? $("voiceOne").value : "usual") : "" }) });
     mine.add(job.id); sessionStorage.setItem("mine", JSON.stringify([...mine]));
     const bi = batch.find(b => b.info === info);
     if (bi) { bi.job = job.id; renderBatch(); }

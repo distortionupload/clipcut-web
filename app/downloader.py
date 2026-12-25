@@ -132,6 +132,7 @@ def get_info(url: str, ttl: float = 900) -> dict:
     summary = _summarize(info, url)
     summary["ads"] = sponsor.segments(summary)  # None — SponsorBlock не ответил
     summary["can_translate"] = translate.available(summary)
+    summary["can_live"] = translate.live_available(summary)
     with _cache_lock:
         if len(_cache) > 200:
             _cache.clear()
