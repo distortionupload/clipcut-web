@@ -77,7 +77,7 @@ def within(segs: list, rng: tuple | None) -> list:
     return [[max(a, s0) - s0, min(b, e0) - s0] for a, b in segs if min(b, e0) - max(a, s0) >= 1]
 
 
-def _probe(path: str) -> tuple[float, bool]:
+def probe(path: str) -> tuple[float, bool]:
     out = subprocess.run(["ffprobe", "-v", "error", "-show_entries", "format=duration:stream=codec_type",
                           "-of", "json", path], capture_output=True, text=True, timeout=60).stdout
     d = json.loads(out or "{}")
@@ -102,20 +102,23 @@ def _keyframe(path: str, t: float) -> float:
     return min(keys, key=lambda k: abs(k - t), default=t)
 
 
+def lead(dur: float, rng: tuple | None) -> float:
+    """Отрезок без перекодирования начинается чуть раньше, с ключевого кадра. На сколько секунд раньше."""
+    d = dur - (rng[1] - rng[0]) if rng else 0.0
+    return d if 0 < d < 15 else 0.0
+
+
 def cut(path: str, ads: list, rng: tuple | None = None) -> float:
     """Вырезает рекламу из файла на месте, без перекодирования. Возвращает, сколько секунд убрано."""
     if not ads:
         return 0.0
-    dur, video = _probe(path)
+    dur, video = probe(path)
     if not dur:
         raise RuntimeError("Не удалось определить длительность файла")
-    # отрезок без перекодирования начинается чуть раньше, с ключевого кадра, — учитываем сдвиг
-    lead = dur - (rng[1] - rng[0]) if rng else 0.0
-    if not 0 < lead < 15:
-        lead = 0.0
+    shift = lead(dur, rng)
     keep, pos = [], 0.0
     for a, b in ads:
-        a, b = a + lead, b + lead
+        a, b = a + shift, b + shift
         if a - pos >= MIN_PIECE:
             keep.append((pos, a))
         pos = _keyframe(path, b) if video and dur - b >= MIN_PIECE else b
@@ -143,7 +146,7 @@ def cut(path: str, ads: list, rng: tuple | None = None) -> float:
         r = subprocess.run(cmd + [tmp], capture_output=True, text=True, timeout=1800)
         if r.returncode != 0:
             raise RuntimeError("ffmpeg: " + (r.stderr or "").strip()[-300:])
-        new, _ = _probe(tmp)
+        new, _ = probe(tmp)
         want = sum((b if b is not None else dur) - a for a, b in keep)
         if abs(new - want) > 5 + 2 * len(keep):
             raise RuntimeError(f"неожиданная длительность после вырезания: {new:.0f} вместо {want:.0f} с")

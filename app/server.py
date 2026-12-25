@@ -20,6 +20,7 @@ from aiohttp import web
 
 import downloader as dl
 import sponsor
+import translate
 from utils import find_url, fmt_time, parse_time, safe_name, short_error, url_start
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
@@ -50,7 +51,8 @@ class Job:
     name: str
     thumbnail: str | None = None
     no_ads: bool = False            # вырезать рекламу по SponsorBlock
-    note: str = ""                  # что получилось с рекламой
+    translated: bool = False        # русская озвучка поверх оригинала
+    note: str = ""                  # что получилось с переводом и рекламой
     status: str = "queued"          # queued | running | done | error | cancelled
     error: str = ""
     file: str = ""
@@ -133,6 +135,24 @@ def remove_ads(job: Job, path: str, section: tuple | None) -> str:
     return f"вырезана реклама: {fmt_time(cut)}"
 
 
+def get_voice(job: Job) -> str:
+    return translate.voice(dl.get_info(job.url), os.path.join(job.dir, ".tmp", "ru"), job.cancel, dl.COOKIES)
+
+
+async def add_voice(job: Job, voice: asyncio.Task, path: str, section: tuple | None) -> str:
+    """Дожидается озвучки и накладывает её. Возвращает пояснение; при сбое файл остаётся с оригиналом."""
+    job.progress.update(phase="translate")
+    try:
+        voice_path = await voice
+        job.progress.update(phase="mix")
+        await asyncio.to_thread(translate.mix, path, voice_path, section)
+    except Exception as e:  # noqa: BLE001
+        if not job.cancel.is_set():
+            log.exception("translate failed: job %s", job.id)
+        return "без перевода" + ("" if "ffmpeg" in str(e) else f" ({short_error(e)})")
+    return "русская озвучка: Яндекс"
+
+
 async def run_job(job: Job) -> None:
     async with SEM:
         if job.cancel.is_set():
@@ -140,30 +160,36 @@ async def run_job(job: Job) -> None:
             return
         job.status = "running"
         section = (job.start, job.end) if job.start is not None and job.end is not None else None
+        # озвучка готовится, пока скачивается видео
+        voice = asyncio.create_task(asyncio.to_thread(get_voice, job)) if job.translated else None
         try:
             path = await asyncio.to_thread(dl.download, job.url, job.dir, job.mode, job.height,
                                            section, job.name, job.progress, job.cancel)
-            if job.no_ads:
-                job.note = await asyncio.to_thread(remove_ads, job, path, section)
-                if job.cancel.is_set():
-                    raise dl.Cancelled()
+            notes = [await add_voice(job, voice, path, section)] if voice else []
+            if job.no_ads and not job.cancel.is_set():
+                notes.append(await asyncio.to_thread(remove_ads, job, path, section))
+            if job.cancel.is_set():
+                raise dl.Cancelled()
+            job.note = " · ".join(filter(None, notes))
             job.file, job.size = path, os.path.getsize(path)
             job.status = "done"
             job.save()
             log.info("done %s: %s (%d bytes)", job.id, os.path.basename(path), job.size)
         except dl.Cancelled:
             job.status = "cancelled"
-            shutil.rmtree(job.dir, ignore_errors=True)
         except Exception as e:  # noqa: BLE001
             if job.cancel.is_set():
                 job.status = "cancelled"
             else:
                 job.status, job.error = "error", short_error(e)
                 log.warning("job %s failed: %s", job.id, e)
-            shutil.rmtree(job.dir, ignore_errors=True)
         finally:
             job.finished = time.time()
-            shutil.rmtree(os.path.join(job.dir, ".tmp"), ignore_errors=True)
+            if voice:
+                job.cancel.set()  # скачивание могло сорваться раньше, чем готова озвучка
+                await asyncio.wait([voice])
+                voice.exception()  # уже показана в пояснении
+            shutil.rmtree(os.path.join(job.dir, ".tmp") if job.status == "done" else job.dir, ignore_errors=True)
 
 
 async def cleanup_loop() -> None:
@@ -267,7 +293,7 @@ async def api_create(request: web.Request) -> web.Response:
         name += f" {height}p"
     job = Job(id=uuid.uuid4().hex[:12], url=url, title=title, mode=mode, height=height,
               start=start, end=end, name=safe_name(name), thumbnail=b.get("thumbnail"),
-              no_ads=b.get("no_ads") is True)
+              no_ads=b.get("no_ads") is True, translated=b.get("translate") is True)
     JOBS[job.id] = job
     asyncio.create_task(run_job(job))
     return web.json_response(job.public())
