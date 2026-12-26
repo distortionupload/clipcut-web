@@ -31,8 +31,9 @@ def available(info: dict) -> bool:
 
 
 def live_available(info: dict) -> bool:
-    """Живые голоса Яндекс даёт только с авторизацией и только с английского."""
-    return bool(TOKEN) and _lang(info) == "en" and available(info)
+    """Живые голоса Яндекс даёт только с авторизацией и только с английского.
+    YouTube часто не указывает язык ролика — тогда предлагаем и считаем его английским."""
+    return bool(TOKEN) and _lang(info) in ("en", "") and available(info)
 
 
 def voice(info: dict, out_dir: str, cancel: threading.Event, cookies: str = "", live: bool = False) -> tuple[str, bool]:
@@ -50,7 +51,7 @@ def voice(info: dict, out_dir: str, cancel: threading.Event, cookies: str = "", 
 def _fetch(info: dict, out_dir: str, cancel: threading.Event, cookies: str, deadline: float, live: bool) -> str:
     """Ждёт, пока Яндекс подготовит озвучку, и скачивает её."""
     os.makedirs(out_dir, exist_ok=True)
-    lang = _lang(info)
+    lang = "en" if live else _lang(info)
     # если Яндекс просит звук ролика, vot-cli сам качает его через yt-dlp — cookies нужны и там
     extra = [f"--cookies={cookies}"] if os.path.exists(cookies) else []
     if live:
