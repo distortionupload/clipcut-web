@@ -128,7 +128,8 @@ def remove_ads(job: Job, path: str, section: tuple | None) -> str:
         job.progress.update(phase="ads")
         cut = sponsor.cut(path, ads, section)
     except Exception:  # noqa: BLE001
-        log.exception("sponsor cut failed: job %s", job.id)
+        if not job.cancel.is_set():
+            log.exception("sponsor cut failed: job %s", job.id)
         return "не удалось вырезать рекламу"
     if cut < 1:
         return "весь отрезок отмечен как реклама, оставлен как есть"
@@ -156,6 +157,14 @@ async def add_voice(job: Job, voice: asyncio.Task, path: str, section: tuple | N
     return "русская озвучка: Яндекс" + (f", {kind}" if kind else "")
 
 
+async def stop_on_cancel(job: Job) -> None:
+    """Пока задача выполняется, после отмены останавливает её ffmpeg: скачивание, перевод, вырезание рекламы."""
+    while True:
+        await asyncio.sleep(1)
+        if job.cancel.is_set():
+            await asyncio.to_thread(dl.kill_ffmpeg, job.dir)
+
+
 async def run_job(job: Job) -> None:
     async with SEM:
         if job.cancel.is_set():
@@ -165,6 +174,7 @@ async def run_job(job: Job) -> None:
         section = (job.start, job.end) if job.start is not None and job.end is not None else None
         # озвучка готовится, пока скачивается видео
         voice = asyncio.create_task(asyncio.to_thread(get_voice, job)) if job.translated else None
+        stopper = asyncio.create_task(stop_on_cancel(job))
         try:
             path = await asyncio.to_thread(dl.download, job.url, job.dir, job.mode, job.height,
                                            section, job.name, job.progress, job.cancel)
@@ -187,6 +197,7 @@ async def run_job(job: Job) -> None:
                 job.status, job.error = "error", short_error(e)
                 log.warning("job %s failed: %s", job.id, e)
         finally:
+            stopper.cancel()
             job.finished = time.time()
             if voice:
                 job.cancel.set()  # скачивание могло сорваться раньше, чем готова озвучка

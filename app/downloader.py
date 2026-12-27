@@ -145,8 +145,8 @@ def get_info(url: str, ttl: float = 900) -> dict:
 
 # ---------------------------------------------------------------- download
 
-def _kill_ffmpeg(out_dir: str) -> None:
-    """Останавливает ffmpeg, который пишет в папку этой задачи (yt-dlp сам его при отмене не прерывает)."""
+def kill_ffmpeg(out_dir: str) -> None:
+    """Останавливает ffmpeg, который работает в папке этой задачи (сам он при отмене не прерывается)."""
     for p in glob.glob("/proc/[0-9]*/cmdline"):
         try:
             with open(p, "rb") as f:
@@ -206,19 +206,8 @@ def download(url: str, out_dir: str, mode: str, height: int | None,
             opts["external_downloader_args"] = {"ffmpeg_o": ["-preset", PRECISE_PRESET, "-crf", "22"]}
 
     progress.update(phase="start")
-    stop = threading.Event()
-
-    def watch():
-        while not stop.wait(1.0):
-            if cancel.is_set():
-                _kill_ffmpeg(out_dir)
-
-    threading.Thread(target=watch, daemon=True).start()
-    try:
-        with yt_dlp.YoutubeDL(opts) as ydl:
-            ydl.download([url])
-    finally:
-        stop.set()
+    with yt_dlp.YoutubeDL(opts) as ydl:
+        ydl.download([url])
     if cancel.is_set():
         raise Cancelled()
 
