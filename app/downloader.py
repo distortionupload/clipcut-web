@@ -4,6 +4,7 @@ from __future__ import annotations
 import glob
 import logging
 import os
+import signal
 import threading
 import time
 
@@ -144,6 +145,18 @@ def get_info(url: str, ttl: float = 900) -> dict:
 
 # ---------------------------------------------------------------- download
 
+def _kill_ffmpeg(out_dir: str) -> None:
+    """Останавливает ffmpeg, который пишет в папку этой задачи (yt-dlp сам его при отмене не прерывает)."""
+    for p in glob.glob("/proc/[0-9]*/cmdline"):
+        try:
+            with open(p, "rb") as f:
+                args = f.read().split(b"\0")
+            if os.path.basename(args[0]) == b"ffmpeg" and any(os.fsencode(out_dir + os.sep) in a for a in args):
+                os.kill(int(p.split("/")[2]), signal.SIGKILL)
+        except OSError:  # процесс уже завершился
+            pass
+
+
 def download(url: str, out_dir: str, mode: str, height: int | None,
              section: tuple[float, float] | None, name: str,
              progress: dict, cancel: threading.Event) -> str:
@@ -193,8 +206,19 @@ def download(url: str, out_dir: str, mode: str, height: int | None,
             opts["external_downloader_args"] = {"ffmpeg_o": ["-preset", PRECISE_PRESET, "-crf", "22"]}
 
     progress.update(phase="start")
-    with yt_dlp.YoutubeDL(opts) as ydl:
-        ydl.download([url])
+    stop = threading.Event()
+
+    def watch():
+        while not stop.wait(1.0):
+            if cancel.is_set():
+                _kill_ffmpeg(out_dir)
+
+    threading.Thread(target=watch, daemon=True).start()
+    try:
+        with yt_dlp.YoutubeDL(opts) as ydl:
+            ydl.download([url])
+    finally:
+        stop.set()
     if cancel.is_set():
         raise Cancelled()
 
