@@ -10,6 +10,7 @@ import time
 import yt_dlp
 from yt_dlp.utils import download_range_func
 
+import chunkfeed  # noqa: F401  (подменяет чтение ffmpeg с YouTube)
 import sponsor
 import translate
 from utils import safe_name
