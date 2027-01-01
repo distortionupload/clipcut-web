@@ -9,6 +9,7 @@ import threading
 import time
 
 import yt_dlp
+from yt_dlp.postprocessor import MetadataParserPP
 from yt_dlp.utils import download_range_func
 
 import chunkfeed  # noqa: F401  (подменяет чтение ffmpeg с YouTube)
@@ -208,8 +209,10 @@ def download(url: str, out_dir: str, mode: str, height: int | None,
                                    "preferredquality": str(AUDIO_BITRATE)}]
         if get_info(url).get("is_song"):  # обложка альбома — квадрат в центре картинки 16:9
             opts["writethumbnail"] = True
-            opts["postprocessors"] += [{"key": "FFmpegMetadata"}, {"key": "FFmpegThumbnailsConvertor", "format": "jpg"},
-                                       {"key": "EmbedThumbnail"}]
+            # в исполнители попадают и авторы текста с музыкой, оставляем первого — главного
+            first = (MetadataParserPP.Actions.INTERPRET, "%(artists.0)s", "%(meta_artist)s")
+            opts["postprocessors"] += [{"key": "MetadataParser", "when": "pre_process", "actions": [first]}, {"key": "FFmpegMetadata"},
+                                       {"key": "FFmpegThumbnailsConvertor", "format": "jpg"}, {"key": "EmbedThumbnail"}]
             opts["postprocessor_args"] = {"thumbnailsconvertor+ffmpeg_o": ["-vf", "crop=min(iw\\,ih):min(iw\\,ih)", "-q:v", "2"]}
     else:
         h = f"[height<={height}]" if height else ""
