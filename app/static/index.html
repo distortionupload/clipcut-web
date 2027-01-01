@@ -264,7 +264,7 @@ function capHeight(inf, cap) {
 
 async function queueItem(it) {
   const inf = it.info;
-  const m = inf.has_video ? bMode : "audio";
+  const m = inf.has_video && !inf.is_track ? bMode : "audio";
   const job = await api("/api/jobs", { method: "POST", body: JSON.stringify({
     url: inf.url, title: inf.title, thumbnail: inf.thumbnail, duration: inf.duration, mode: m,
     height: m === "video" ? capHeight(inf, +$("bQuality").value) : "", start: null, end: null,
@@ -332,7 +332,8 @@ function renderInfo() {
   $("infoCard").hidden = false;
   $("thumb").src = info.thumbnail || ""; $("thumb").hidden = !info.thumbnail;
   $("title").textContent = info.title;
-  $("meta").textContent = [info.uploader, info.duration ? fmtTime(info.duration) : (info.is_live ? "прямой эфир" : ""), info.site]
+  $("meta").textContent = [info.uploader, info.duration ? fmtTime(info.duration) : (info.is_live ? "прямой эфир" : ""), info.site,
+    info.was_clip ? "трек вместо клипа (нужен клип — замените в ссылке music на www)" : ""]
     .filter(Boolean).join(" · ");
   $("start").value = info.link_start ? fmtTime(info.link_start) : ""; $("end").value = "";
   const ch = $("chapters"); ch.innerHTML = "";
@@ -345,8 +346,10 @@ function renderInfo() {
   $("trRow").hidden = !info.can_translate; $("trOne").checked = false;
   $("voiceOne").hidden = !info.can_live; $("voiceOne").value = "usual";
   $("adsRow").hidden = !info.is_youtube; $("adsInfo").textContent = adsText(info.ads);
-  if (!info.has_video) setMode("audio"); else setMode(mode);
+  if (!info.has_video || info.is_track) { autoAudio ||= mode === "video"; setMode("audio"); }
+  else { setMode(autoAudio ? "video" : mode); autoAudio = false; }
 }
+let autoAudio = false;  // MP3 включился сам: для следующего видео вернуть «Видео»
 
 function setMode(m) {
   mode = m;

@@ -269,7 +269,8 @@ async def api_info(request: web.Request) -> web.Response:
     if not url:
         return jerr("Вставьте ссылку, начинающуюся с http:// или https://")
     try:
-        info = await asyncio.to_thread(dl.get_info, url)
+        # время в ссылке относится к клипу, тогда его и берём
+        info = await asyncio.to_thread(dl.get_info if url_start(url) else dl.get_info_track, url)
     except Exception as e:  # noqa: BLE001
         log.info("info failed for %s: %s", url, e)
         return jerr(short_error(e), 422)

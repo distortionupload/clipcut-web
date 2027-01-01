@@ -14,6 +14,7 @@ from yt_dlp.utils import download_range_func
 import chunkfeed  # noqa: F401  (подменяет чтение ffmpeg с YouTube)
 import sponsor
 import translate
+import ytmusic
 from utils import safe_name
 
 log = logging.getLogger("clipcut.dl")
@@ -111,6 +112,8 @@ def _summarize(info: dict, url: str) -> dict:
         "sizes": sizes,
         "audio_size": (AUDIO_BITRATE * 1000 / 8 * dur) if dur else None,
         "has_video": bool(videos) or not formats,
+        # у песен YouTube Music есть альбом, у клипов нет
+        "is_song": extractor.lower().startswith("youtube") and bool(info.get("track") and info.get("album")),
     }
 
 
@@ -141,6 +144,18 @@ def get_info(url: str, ttl: float = 900) -> dict:
         _cache[url] = (now, summary)
         _cache[summary["url"]] = (now, summary)
     return summary
+
+
+def get_info_track(url: str) -> dict:
+    """Как get_info, но для ссылки YouTube Music вместо клипа по возможности берёт трек с обложкой."""
+    track, is_track, _ = ytmusic.find_track(url, [None])
+    try:
+        info = get_info(track)
+    except yt_dlp.utils.DownloadError:
+        if track == url:
+            raise
+        return get_info(url)
+    return info | {"is_track": True, "was_clip": track != url} if is_track else info
 
 
 # ---------------------------------------------------------------- download
@@ -191,6 +206,11 @@ def download(url: str, out_dir: str, mode: str, height: int | None,
         opts["format"] = "ba[ext=m4a]/ba/wa*[vcodec!=none][height>=240]/w"
         opts["postprocessors"] = [{"key": "FFmpegExtractAudio", "preferredcodec": "mp3",
                                    "preferredquality": str(AUDIO_BITRATE)}]
+        if get_info(url).get("is_song"):  # обложка альбома — квадрат в центре картинки 16:9
+            opts["writethumbnail"] = True
+            opts["postprocessors"] += [{"key": "FFmpegMetadata"}, {"key": "FFmpegThumbnailsConvertor", "format": "jpg"},
+                                       {"key": "EmbedThumbnail"}]
+            opts["postprocessor_args"] = {"thumbnailsconvertor+ffmpeg_o": ["-vf", "crop=min(iw\\,ih):min(iw\\,ih)", "-q:v", "2"]}
     else:
         h = f"[height<={height}]" if height else ""
         opts["format"] = (f"bv*{h}[vcodec^=avc1]+ba[ext=m4a]/bv*{h}+ba/b{h}[ext=mp4]/b{h}"
